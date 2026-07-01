@@ -1,0 +1,342 @@
+-- [[ FLY GUI V4 - CORE TÍNH NĂNG BẢO BÉO (PHẦN 1) ]] --
+-- [[ ORIGINAL LOGIC BY LINHMC_NEW ]] --
+
+if _G.BaoBeoFlyScript then 
+    for _, e in pairs(_G.BaoBeoFlyScript) do e:Disconnect() end 
+    _G.BaoBeoFlyScript = nil 
+end 
+
+getgenv().flySpeed = 50
+getgenv().speeds = 1
+getgenv().flyEnabled = false
+getgenv().flying = false
+getgenv().currentKeybind = Enum.KeyCode.F
+getgenv().settingKeybind = false
+getgenv().nowe = false
+getgenv().tpwalking = false
+
+getgenv().bodyVelocity = nil
+getgenv().bodyGyro = nil
+getgenv().flyConnection = nil
+getgenv().stateChangedConnection = nil
+getgenv().animationConnection = nil
+getgenv().noclipConnection = nil
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local player = Players.LocalPlayer
+local lastLookDirection = Vector3.new(0, 0, -1)
+local rotationSpeed = (getgenv and getgenv().rotationSpeed) or 0.03
+local originalCollisionStates = {}
+
+if getgenv().useV3Method == nil then getgenv().useV3Method = false end
+if getgenv().noclipfly == nil then getgenv().noclipfly = true end
+
+getgenv().getCharacter = function() return player.Character or player.CharacterAdded:Wait() end
+getgenv().getRootPart = function() local char = getgenv().getCharacter() return char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") end
+
+local function waitForControlModule()
+    local success, controlModule = pcall(function() return require(player:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule"):WaitForChild("ControlModule")) end)
+    return success and controlModule or nil
+end
+
+local function isMovementAnimation(animationId)
+    if not animationId then return false end
+    local movementAnimIds = {"180436334", "180436148", "125750702", "180435571", "180435792"}
+    for _, id in pairs(movementAnimIds) do if animationId:find(id) then return true end end
+    return false
+end
+
+local function isCharacterAnchored()
+    local char = getgenv().getCharacter() local root = getgenv().getRootPart()
+    if not char or not root then return false end if root.Anchored then return true end
+    local humanoid = char:FindFirstChildOfClass("Humanoid") if humanoid and humanoid.Sit then return true end
+    for _, part in pairs(char:GetChildren()) do if part:IsA("BasePart") and part.Anchored then return true end end
+    return false
+end
+
+local function handleAnimations()
+    local char = getgenv().getCharacter() local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return end
+    if getgenv().animationConnection then getgenv().animationConnection:Disconnect() end
+    getgenv().animationConnection = humanoid.AnimationPlayed:Connect(function(track)
+        if getgenv().flyEnabled and getgenv().flying and track.Animation and track.Animation.AnimationId then
+            if isMovementAnimation(track.Animation.AnimationId) then track:Stop() end
+        end
+    end)
+end
+
+local function preventSitting()
+    local char = getgenv().getCharacter() local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+    if humanoid and getgenv().flyEnabled then
+        if getgenv().stateChangedConnection then getgenv().stateChangedConnection:Disconnect() end
+        getgenv().stateChangedConnection = humanoid.StateChanged:Connect(function(old, new)
+            if getgenv().flyEnabled then
+                if new == Enum.HumanoidStateType.Seated then
+                    task.spawn(function() task.wait(0.1) if getgenv().flyEnabled and humanoid.Parent then humanoid:ChangeState(Enum.HumanoidStateType.Running) end end)
+                elseif old == Enum.HumanoidStateType.Seated and (new == Enum.HumanoidStateType.Jumping or new == Enum.HumanoidStateType.Running or new == Enum.HumanoidStateType.Freefall) then
+                    task.spawn(function() task.wait(0.2) if getgenv().flyEnabled and humanoid.Parent then humanoid.PlatformStand = true if not getgenv().flying then getgenv().startFly() end end end)
+                end
+            end
+        end)
+    end
+end
+
+local function enableNoclip()
+    if getgenv().noclipConnection then getgenv().noclipConnection:Disconnect() getgenv().noclipConnection = nil end
+    if not getgenv().noclipfly then return end
+    originalCollisionStates = {}
+    local char = player.Character
+    if char then for _, v in pairs(char:GetDescendants()) do if v:IsA("BasePart") then originalCollisionStates[v] = v.CanCollide end end end
+    
+    getgenv().noclipConnection = RunService.Stepped:Connect(function()
+        if not getgenv().flyEnabled or not getgenv().flying then return end
+        local char = player.Character if char then for _, v in pairs(char:GetDescendants()) do if v:IsA("BasePart") and v.CanCollide then v.CanCollide = false end end end
+    end)
+end
+
+getgenv().disableNoclip = function()
+    if getgenv().noclipConnection then getgenv().noclipConnection:Disconnect() getgenv().noclipConnection = nil end
+    local char = player.Character
+    if char then
+        for _, v in pairs(char:GetDescendants()) do
+            if v:IsA("BasePart") and originalCollisionStates[v] ~= nil then v.CanCollide = originalCollisionStates[v] end
+        end
+        local humanoid = char:FindFirstChildOfClass("Humanoid")
+        if humanoid then humanoid:ChangeState(Enum.HumanoidStateType.Physics) task.wait(0.05) humanoid:ChangeState(Enum.HumanoidStateType.Running) end
+    end
+    originalCollisionStates = {}
+end
+
+getgenv().startFlyV4 = function()
+    local char = getgenv().getCharacter() local root = getgenv().getRootPart() if not char or not root or not getgenv().flyEnabled then return end
+    getgenv().flying = true
+    if getgenv().bodyVelocity then getgenv().bodyVelocity:Destroy() end if getgenv().bodyGyro then getgenv().bodyGyro:Destroy() end
+    getgenv().bodyVelocity = Instance.new("BodyVelocity") getgenv().bodyVelocity.Velocity = Vector3.zero getgenv().bodyVelocity.MaxForce = Vector3.new(9e9, 9e9, 9e9) getgenv().bodyVelocity.Parent = root
+    getgenv().bodyGyro = Instance.new("BodyGyro") getgenv().bodyGyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9) getgenv().bodyGyro.P = 1e4 getgenv().bodyGyro.CFrame = root.CFrame getgenv().bodyGyro.Parent = root
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if humanoid then
+        for _, track in pairs(humanoid:GetPlayingAnimationTracks()) do if track.Animation and isMovementAnimation(track.Animation.AnimationId) then track:Stop() end end
+        task.wait(0.1) humanoid.PlatformStand = true preventSitting() handleAnimations()
+    end
+    local controlModule = waitForControlModule() local camera = workspace.CurrentCamera lastLookDirection = camera.CFrame.LookVector
+    if getgenv().flyConnection then getgenv().flyConnection:Disconnect() end
+    
+    getgenv().flyConnection = RunService.Heartbeat:Connect(function()
+        if not getgenv().flyEnabled or not getgenv().flying or not root or not root.Parent then return end
+        if humanoid and not humanoid.PlatformStand then humanoid.PlatformStand = true end
+        local moveVec = controlModule and controlModule:GetMoveVector() or Vector3.zero
+        local targetVelocity = Vector3.zero
+        if moveVec.Magnitude > 0 then targetVelocity = camera.CFrame:VectorToWorldSpace(moveVec).Unit * getgenv().flySpeed end
+        if getgenv().bodyVelocity then getgenv().bodyVelocity.Velocity = getgenv().bodyVelocity.Velocity:Lerp(targetVelocity, 0.25) end
+        if getgenv().bodyGyro and not isCharacterAnchored() then
+            lastLookDirection = lastLookDirection:Lerp(camera.CFrame.LookVector, rotationSpeed)
+            getgenv().bodyGyro.CFrame = CFrame.lookAt(root.Position, root.Position + lastLookDirection)
+        end
+        if targetVelocity.Magnitude == 0 then if getgenv().bodyVelocity then getgenv().bodyVelocity.Velocity = Vector3.zero end root.AssemblyLinearVelocity = Vector3.zero end
+    end)
+    enableNoclip()
+end
+
+getgenv().startFlyV3 = function()
+    if not getgenv().flyEnabled then return end getgenv().flying = true
+    enableNoclip()
+end
+
+getgenv().startFly = function() if getgenv().useV3Method then getgenv().startFlyV3() else getgenv().startFlyV4() end end
+
+getgenv().stopFly = function()
+    getgenv().flying = false getgenv().nowe = false getgenv().tpwalking = false
+    if getgenv().flyConnection then getgenv().flyConnection:Disconnect() getgenv().flyConnection = nil end
+    if getgenv().bodyVelocity then getgenv().bodyVelocity:Destroy() getgenv().bodyVelocity = nil end
+    if getgenv().bodyGyro then getgenv().bodyGyro:Destroy() getgenv().bodyGyro = nil end
+    if getgenv().stateChangedConnection then getgenv().stateChangedConnection:Disconnect() getgenv().stateChangedConnection = nil end
+    if getgenv().animationConnection then getgenv().animationConnection:Disconnect() getgenv().animationConnection = nil end
+    getgenv().disableNoclip()
+    local char = getgenv().getCharacter() local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+    if humanoid then humanoid.PlatformStand = false task.wait(0.1) humanoid:ChangeState(Enum.HumanoidStateType.Running) char.Animate.Disabled = false end
+end
+
+print("Bao Beo Core Fly System loaded!")
+-- [[ FLY GUI V4 - GIAO DIỆN STYLE BẢO BÉO CHẤT CHƠI (PHẦN 2) ]] --
+
+local main = Instance.new("ScreenGui")
+local Frame = Instance.new("Frame")
+local up = Instance.new("TextButton")
+local down = Instance.new("TextButton")
+local onof = Instance.new("TextButton")
+local TextLabel = Instance.new("TextLabel")
+local plus = Instance.new("TextButton")
+local speed = Instance.new("TextLabel")
+local mine = Instance.new("TextButton")
+local closebutton = Instance.new("TextButton")
+local mini = Instance.new("TextButton")
+local mini2 = Instance.new("TextButton")
+local keybindButton = Instance.new("TextButton")
+local keybindLabel = Instance.new("TextLabel")
+local resetKeybindButton = Instance.new("TextButton")
+
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local player = game:GetService("Players").LocalPlayer
+
+main.Name = "BaoBeoFlyUI"
+main.Parent = player:WaitForChild("PlayerGui")
+main.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+main.ResetOnSpawn = false
+
+-- THIẾT KẾ KHUNG CHỮ NHẬT ĐEN CARBON CHẤT LỪ
+Frame.Parent = main
+Frame.BackgroundColor3 = Color3.fromRGB(5, 5, 5)
+Frame.BackgroundTransparency = 0.05
+Frame.Position = UDim2.new(0.15, 0, 0.4, 0)
+Frame.Size = UDim2.new(0, 200, 0, 130)
+Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 12)
+
+local stroke = Instance.new("UIStroke", Frame)
+stroke.Thickness = 1.5
+stroke.Color = Color3.fromRGB(60, 60, 60)
+
+task.spawn(function()
+    while true do
+        TweenService:Create(stroke, TweenInfo.new(1.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {Color = Color3.fromRGB(200, 200, 200)}):Play()
+        task.wait(1.5)
+        TweenService:Create(stroke, TweenInfo.new(1.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {Color = Color3.fromRGB(40, 40, 40)}):Play()
+        task.wait(1.5)
+    end
+end)
+
+local function styleButton(btn, bgColor, textColor, radius)
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, radius or 6)
+    btn.BackgroundColor3 = bgColor
+    btn.TextColor3 = textColor
+    btn.Font = Enum.Font.GothamBold
+    local bStroke = Instance.new("UIStroke", btn)
+    bStroke.Thickness = 1
+    bStroke.Color = Color3.fromRGB(45, 45, 45)
+end
+
+TextLabel.Parent = Frame
+TextLabel.BackgroundTransparency = 1
+TextLabel.Position = UDim2.new(0, 45, 0, 5)
+TextLabel.Size = UDim2.new(0, 110, 0, 25)
+TextLabel.Font = Enum.Font.GothamBold
+TextLabel.Text = "FLY GUI V4"
+TextLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TextLabel.TextSize = 12
+
+up.Name = "up" up.Parent = Frame up.Position = UDim2.new(0, 10, 0, 35) up.Size = UDim2.new(0, 55, 0, 26) up.Text = "UP"
+styleButton(up, Color3.fromRGB(25, 25, 25), Color3.fromRGB(230, 230, 230))
+
+down.Name = "down" down.Parent = Frame down.Position = UDim2.new(0, 10, 0, 66) down.Size = UDim2.new(0, 55, 0, 26) down.Text = "DOWN"
+styleButton(down, Color3.fromRGB(25, 25, 25), Color3.fromRGB(230, 230, 230))
+
+mine.Name = "mine" mine.Parent = Frame mine.Position = UDim2.new(0, 72, 0, 35) mine.Size = UDim2.new(0, 26, 0, 26) mine.Text = "-"
+styleButton(mine, Color3.fromRGB(25, 25, 25), Color3.fromRGB(230, 230, 230))
+
+speed.Name = "speed" speed.Parent = Frame speed.BackgroundColor3 = Color3.fromRGB(20, 20, 20) speed.Position = UDim2.new(0, 103, 0, 35) speed.Size = UDim2.new(0, 40, 0, 26)
+speed.Font = Enum.Font.GothamBold speed.Text = "50" speed.TextColor3 = Color3.fromRGB(0, 180, 255) speed.TextSize = 12
+Instance.new("UICorner", speed).CornerRadius = UDim.new(0, 6)
+local sStroke = Instance.new("UIStroke", speed) sStroke.Color = Color3.fromRGB(40, 40, 40)
+
+plus.Name = "plus" plus.Parent = Frame plus.Position = UDim2.new(0, 148, 0, 35) plus.Size = UDim2.new(0, 26, 0, 26) plus.Text = "+"
+styleButton(plus, Color3.fromRGB(25, 25, 25), Color3.fromRGB(230, 230, 230))
+
+onof.Name = "onof" onof.Parent = Frame onof.Position = UDim2.new(0, 72, 0, 66) onof.Size = UDim2.new(0, 102, 0, 26) onof.Text = "FLY: OFF"
+styleButton(onof, Color3.fromRGB(30, 30, 30), Color3.fromRGB(255, 255, 255))
+
+keybindLabel.Name = "keybindLabel" keybindLabel.Parent = Frame keybindLabel.BackgroundColor3 = Color3.fromRGB(20, 20, 20) keybindLabel.Position = UDim2.new(0, 10, 0, 97) keybindLabel.Size = UDim2.new(0, 30, 0, 26)
+keybindLabel.Font = Enum.Font.GothamBold keybindLabel.Text = "F" keybindLabel.TextColor3 = Color3.fromRGB(255, 200, 0) keybindLabel.TextSize = 12
+Instance.new("UICorner", keybindLabel).CornerRadius = UDim.new(0, 6)
+
+keybindButton.Name = "keybindButton" keybindButton.Parent = Frame keybindButton.Position = UDim2.new(0, 45, 0, 97) keybindButton.Size = UDim2.new(0, 80, 0, 26) keybindButton.Text = "Set Bind"
+styleButton(keybindButton, Color3.fromRGB(25, 25, 25), Color3.fromRGB(200, 200, 200))
+
+resetKeybindButton.Name = "resetKeybindButton" resetKeybindButton.Parent = Frame resetKeybindButton.Position = UDim2.new(0, 130, 0, 97) resetKeybindButton.Size = UDim2.new(0, 44, 0, 26) resetKeybindButton.Text = "Reset"
+styleButton(resetKeybindButton, Color3.fromRGB(80, 20, 20), Color3.fromRGB(255, 100, 100))
+
+closebutton.Name = "Close" closebutton.Parent = Frame closebutton.Position = UDim2.new(1, -25, 0, 5) closebutton.Size = UDim2.new(0, 20, 0, 20) closebutton.Text = "×" closebutton.TextSize = 16
+styleButton(closebutton, Color3.fromRGB(150, 0, 30), Color3.fromRGB(255, 255, 255), 4)
+
+mini.Name = "minimize" mini.Parent = Frame mini.Position = UDim2.new(1, -50, 0, 5) mini.Size = UDim2.new(0, 20, 0, 20) mini.Text = "-" mini.TextSize = 16
+styleButton(mini, Color3.fromRGB(40, 40, 40), Color3.fromRGB(255, 255, 255), 4)
+
+mini2.Name = "minimize2" mini2.Parent = Frame mini2.Position = UDim2.new(1, -50, 0, 5) mini2.Size = UDim2.new(0, 20, 0, 20) mini2.Text = "+" mini2.TextSize = 14
+styleButton(mini2, Color3.fromRGB(0, 120, 200), Color3.fromRGB(255, 255, 255), 4) mini2.Visible = false
+
+Frame.Active = true Frame.Draggable = true
+
+local function toggleFly()
+    getgenv().flyEnabled = not getgenv().flyEnabled
+    if getgenv().flyEnabled then
+        onof.Text = "FLY: ON"
+        onof.BackgroundColor3 = Color3.fromRGB(180, 0, 40)
+        getgenv().startFly()
+    else
+        onof.Text = "FLY: OFF"
+        onof.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+        getgenv().stopFly()
+    end
+end
+
+onof.MouseButton1Click:Connect(toggleFly)
+
+plus.MouseButton1Click:Connect(function()
+    if getgenv().useV3Method then getgenv().speeds = getgenv().speeds + 1 speed.Text = tostring(getgenv().speeds)
+    else getgenv().flySpeed = math.min(getgenv().flySpeed + 50, 1000) speed.Text = tostring(getgenv().flySpeed) end
+end)
+
+mine.MouseButton1Click:Connect(function()
+    if getgenv().useV3Method then getgenv().speeds = math.max(getgenv().speeds - 1, 1) speed.Text = tostring(getgenv().speeds)
+    else getgenv().flySpeed = math.max(getgenv().flySpeed - 50, 50) speed.Text = tostring(getgenv().flySpeed) end
+end)
+
+up.MouseButton1Down:Connect(function()
+    if not getgenv().useV3Method and getgenv().flyEnabled and getgenv().flying and getgenv().bodyVelocity then
+        getgenv().bodyVelocity.Velocity = getgenv().bodyVelocity.Velocity + Vector3.new(0, getgenv().flySpeed, 0)
+    end
+end)
+
+down.MouseButton1Down:Connect(function()
+    if not getgenv().useV3Method and getgenv().flyEnabled and getgenv().flying and getgenv().bodyVelocity then
+        getgenv().bodyVelocity.Velocity = getgenv().bodyVelocity.Velocity - Vector3.new(0, getgenv().flySpeed, 0)
+    end
+end)
+
+local function updateKeybindDisplay() keybindLabel.Text = tostring(getgenv().currentKeybind):gsub("Enum.KeyCode.", "") end
+
+UserInputService.InputBegan:Connect(function(input, gpe)
+    if gpe then return end
+    if getgenv().settingKeybind then
+        if input.KeyCode ~= Enum.KeyCode.Unknown then
+            getgenv().currentKeybind = input.KeyCode updateKeybindDisplay() getgenv().settingKeybind = false
+            keybindButton.Text = "Set Bind"
+        end
+    elseif input.KeyCode == getgenv().currentKeybind then toggleFly() end
+end)
+
+keybindButton.MouseButton1Click:Connect(function()
+    getgenv().settingKeybind = true keybindButton.Text = "Press key..."
+end)
+
+resetKeybindButton.MouseButton1Click:Connect(function()
+    getgenv().currentKeybind = Enum.KeyCode.F updateKeybindDisplay() getgenv().settingKeybind = false
+end)
+
+closebutton.MouseButton1Click:Connect(function() getgenv().stopFly() main:Destroy() end)
+
+mini.MouseButton1Click:Connect(function()
+    for _, v in pairs(Frame:GetChildren()) do if v:IsA("GuiObject") and v ~= TextLabel and v ~= mini2 then v.Visible = false end end
+    mini.Visible = false mini2.Visible = true Frame.BackgroundTransparency = 1 Frame.UIStroke.Enabled = false
+end)
+
+mini2.MouseButton1Click:Connect(function()
+    for _, v in pairs(Frame:GetChildren()) do if v:IsA("GuiObject") and v ~= mini2 then v.Visible = true end end
+    mini.Visible = true mini2.Visible = false Frame.BackgroundTransparency = 0.05 Frame.UIStroke.Enabled = true
+end)
+
+speed.Text = tostring(getgenv().useV3Method and getgenv().speeds or getgenv().flySpeed)
+updateKeybindDisplay()
+
+game:GetService("StarterGui"):SetCore("SendNotification", { Title = "BAO BEO MODS", Text = "Fly GUI V4 UI Style Loaded!", Duration = 3 })
