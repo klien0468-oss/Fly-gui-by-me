@@ -1,4 +1,4 @@
--- [[ FLY GUI V4 - CORE TÍNH NĂNG BẢO BÉO (PHẦN 1) ]] --
+-- [[ FLY GUI V4 - CORE TÍNH NĂNG NICE HUB (PHẦN 1) ]] --
 -- [[ ORIGINAL LOGIC BY LINHMC_NEW ]] --
 
 if _G.BaoBeoFlyScript then 
@@ -158,8 +158,8 @@ getgenv().stopFly = function()
     if humanoid then humanoid.PlatformStand = false task.wait(0.1) humanoid:ChangeState(Enum.HumanoidStateType.Running) char.Animate.Disabled = false end
 end
 
-print("Bao Beo Core Fly System loaded!")
--- [[ FLY GUI V4 - GIAO DIỆN STYLE BẢO BÉO CHẤT CHƠI (PHẦN 2) ]] --
+print("Nice Hub Core Fly System loaded!")
+-- [[ FLY GUI V4 - GIAO DIỆN STYLE NICE HUB CHẤT CHƠI (PHẦN 2) ]] --
 
 local main = Instance.new("ScreenGui")
 local Frame = Instance.new("Frame")
@@ -181,7 +181,7 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local player = game:GetService("Players").LocalPlayer
 
-main.Name = "BaoBeoFlyUI"
+main.Name = "NiceHubFlyUI"
 main.Parent = player:WaitForChild("PlayerGui")
 main.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 main.ResetOnSpawn = false
@@ -222,7 +222,7 @@ TextLabel.BackgroundTransparency = 1
 TextLabel.Position = UDim2.new(0, 45, 0, 5)
 TextLabel.Size = UDim2.new(0, 110, 0, 25)
 TextLabel.Font = Enum.Font.GothamBold
-TextLabel.Text = "FLY GUI V4"
+TextLabel.Text = "NICE FLY GUI V4"
 TextLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 TextLabel.TextSize = 12
 
